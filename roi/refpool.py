@@ -64,7 +64,16 @@ def save_pool(pool: ReferencePool, path: str) -> None:
 @functools.lru_cache(maxsize=4)
 def load_pool(path: str) -> ReferencePool:
     data = np.load(path, allow_pickle=False)
-    return ReferencePool(str(data["root"]), tuple(str(n) for n in data["names"]), data["thumbs"])
+    return ReferencePool(_resolve_root(str(data["root"]), path), tuple(str(n) for n in data["names"]), data["thumbs"])
+
+
+def _resolve_root(root: str, index_path: str) -> str:
+    """Pool photo folder; a relative root is relative to the project root (the index's parent folder's parent)
+    when it does not exist from the current working directory."""
+    if os.path.isabs(root) or os.path.isdir(root):
+        return root
+    candidate = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(index_path))), root)
+    return candidate if os.path.isdir(candidate) else root
 
 
 def query_thumbnail(query: np.ndarray, h_ref_to_query: np.ndarray, valid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

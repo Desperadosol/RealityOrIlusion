@@ -1,0 +1,11 @@
+[
+  {"id": "changed", "title": "Real modification",
+   "description": "Four small chips and a wire were added to the board. Viewpoint and lighting differ slightly.",
+   "expected": "REAL CHANGE", "source": "validation pair val_006"},
+  {"id": "illusion", "title": "Pure illusion",
+   "description": "Nothing was modified, but the light, colours and shadows are completely different.",
+   "expected": "NO REAL CHANGE", "source": "validation pair val_008"},
+  {"id": "occluder", "title": "Change behind an occluder",
+   "description": "Real modifications, strong perspective and a grey box hiding part of the board.",
+   "expected": "REAL CHANGE", "source": "validation pair val_018"}
+]

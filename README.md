@@ -41,6 +41,31 @@ python3 -I tools/fetch.py --cache data_cache/mpi_pcb --sample 300 --sample-patte
 
 For a hidden or jury set, point `--data` and `--inputs` at it. Paths in the manifest are resolved relative to `--data`.
 
+## Live demo
+
+A small local web app: upload a photo of the original board and a later photo (or pick one of three bundled
+examples), watch every pipeline step appear as it is computed, and get the verdict with the change mask.
+
+```bash
+.venv/bin/python demo/app.py                    # open http://127.0.0.1:8000
+.venv/bin/python demo/app.py --host 0.0.0.0     # reachable from other devices on the same network
+```
+
+Each step card shows a plain-language explanation, the key numbers and images:
+1. alignment overlay;
+2. comparable area;
+3. colour normalisation;
+4. parallax model;
+5. retrieved reference photos;
+6. change score;
+7. every candidate blob with its checks;
+8. the verdict, plus an answer key for the examples.
+
+Under the hood, `roi/trace.py` runs exactly the same code as `predict.py`. A test checks that the demo's mask
+and verdict match `process_pair()`. `demo/app.py` (Flask) streams the steps with server-sent events and runs
+one analysis at a time, about 15 s per pair. Uploads are processed in memory and resized to 2048 px wide.
+The bundled examples are generated validation pairs built from the public MPI-PCB data.
+
 ## How it works
 
 The reference and query are **different photographs** of the board, not one image re-warped. Tall parts

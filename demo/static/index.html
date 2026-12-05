@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reality or Illusion</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <h1>Reality or Illusion</h1>
+      <p class="tagline">Upload a photo of the original circuit board and a later photo of it. The program finds
+        physical changes (added or removed components) and ignores illusions: viewpoint, lighting, shadows, blur
+        and occluders. Every step is shown as it runs.</p>
+      <span id="pool-status" class="pill">checking...</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="card" id="input-card">
+      <h2>1. Choose two photos</h2>
+      <div class="drops">
+        <label class="drop" id="drop-reference" data-field="reference">
+          <input type="file" accept="image/*" hidden>
+          <span class="drop-title">Original board</span>
+          <span class="drop-hint">drop a photo here or click to choose</span>
+          <img alt="" hidden>
+        </label>
+        <label class="drop" id="drop-query" data-field="query">
+          <input type="file" accept="image/*" hidden>
+          <span class="drop-title">Query board</span>
+          <span class="drop-hint">drop a photo here or click to choose</span>
+          <img alt="" hidden>
+        </label>
+      </div>
+      <div class="actions">
+        <button id="analyze" class="primary" disabled>Analyse</button>
+        <span id="input-error" class="error" hidden></span>
+      </div>
+      <h3>Or try an example</h3>
+      <div id="examples" class="examples"></div>
+    </section>
+
+    <section id="run" hidden>
+      <div class="card">
+        <h2>2. What the program is doing</h2>
+        <ol id="stepper" class="stepper"></ol>
+        <p id="run-status" class="muted"></p>
+      </div>
+      <div id="verdict" class="verdict" hidden></div>
+      <div id="steps"></div>
+    </section>
+  </main>
+
+  <div id="lightbox" class="lightbox" hidden><img alt=""><p></p></div>
+  <footer class="wrap muted small">Classical computer vision (OpenCV), no neural networks. Example photos: generated
+    from the public MPI-PCB dataset (de Oliveira, Nassu, Wehrmeister, 2023, CC BY 4.0).</footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -10,6 +10,7 @@ references, i.e. a patch counts as changed only if no reference explains it.
 import functools
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -20,7 +21,7 @@ from roi import refpool
 log = logging.getLogger(__name__)
 from roi.config import Config
 from roi.diff import change_score
-from roi.parallax import ParallaxModel, estimate_parallax
+from roi.parallax import ParallaxModel, model_from_matches, off_plane_matches
 from roi.photometric import colour_match, white_balance
 from roi.postprocess import binarize
 from roi.validity import black_fill_mask, board_mask, glare_mask, valid_mask
@@ -64,26 +65,53 @@ class Prediction:
     extra_refs: tuple[str, ...] = ()    # names of retrieved pool references used
 
 
-def prepare_pair(ref: np.ndarray, query: np.ndarray, cfg: Config) -> Prepared:
+StageCallback = Callable[[str, dict], None]
+
+
+def _ignore_stage(_name: str, _payload: dict) -> None:
+    return None
+
+
+def prepare_pair(ref: np.ndarray, query: np.ndarray, cfg: Config,
+                 on_stage: StageCallback = _ignore_stage) -> Prepared:
+    """Stages 1-5. `on_stage(name, payload)` is told about each stage's intermediate results
+    (used by the live demo); the result is the same with or without it."""
     query_content = ~black_fill_mask(query, cfg)
     alignment = al.align(ref, query, query_content, cfg)
     warped = al.warp_to_query(ref, alignment.homography, query.shape)
     support = al.support_mask(ref.shape, alignment.homography, query.shape)
-    valid, _ = valid_mask(query, support, cfg)
-    compare = valid & ~glare_mask(query, cfg)
-    extra = prepare_extra_refs(query, query_content, alignment.homography, compare, cfg)
+    on_stage("align", {"alignment": alignment, "warped": warped, "support": support})
+
+    valid, occlusion = valid_mask(query, support, cfg)
+    glare = glare_mask(query, cfg)
+    compare = valid & ~glare
+    view = al.view_scale(alignment.homography, _centroid(valid))
+    on_stage("valid", {"valid": valid, "occlusion": occlusion, "glare": glare, "compare": compare,
+                       "fill": ~query_content})
+
     ref_colours = white_balance(warped, compare) if cfg.white_balance_ref else warped
     matched = colour_match(query, ref_colours, compare, cfg.colour_match, cfg.colour_match_sigma)
+    board_q, board_r = board_mask(matched, cfg), board_mask(ref_colours, cfg)
+    on_stage("colour", {"ref_colours": ref_colours, "matched": matched, "board_q": board_q, "board_r": board_r})
+
+    parallax, points, residuals = None, np.zeros((0, 2)), np.zeros((0, 2))
+    if cfg.use_parallax:
+        points, residuals = off_plane_matches(query, warped, compare, cfg)
+        parallax = model_from_matches(points, residuals, cfg)
+    on_stage("parallax", {"model": parallax, "points": points, "residuals": residuals})
+
+    extra = prepare_extra_refs(query, query_content, alignment.homography, compare, cfg)
+    on_stage("refs", {"extra": extra})
     return Prepared(
         query=query,
         query_matched=matched,
         warped_ref=warped,
         valid=valid,
         compare=compare,
-        board_q=board_mask(matched, cfg),
-        board_r=board_mask(ref_colours, cfg),
-        parallax=estimate_parallax(query, warped, compare, cfg) if cfg.use_parallax else None,
-        view_scale=al.view_scale(alignment.homography, _centroid(valid)),
+        board_q=board_q,
+        board_r=board_r,
+        parallax=parallax,
+        view_scale=view,
         inliers=alignment.inliers,
         extra_refs=extra,
     )
@@ -123,7 +151,7 @@ def prepare_extra_refs(query: np.ndarray, query_content: np.ndarray, h_ref_to_qu
         warped = al.warp_to_query(img, alignment.homography, query.shape)
         support = al.support_mask(img.shape, alignment.homography, query.shape)
         ref_compare = compare & support & (warped.max(axis=2) > cfg.black_level)
-        par = estimate_parallax(query, warped, ref_compare, cfg) if cfg.use_parallax else None
+        par = model_from_matches(*off_plane_matches(query, warped, ref_compare, cfg), cfg) if cfg.use_parallax else None
         extras.append(ExtraRef(r.name, r.similarity, warped, ref_compare, par))
     return tuple(extras)
 
@@ -149,14 +177,21 @@ def scaled_sizes(cfg: Config, scale: float) -> Config:
                    has_change_min_score=cfg.has_change_min_score * scale ** 2)
 
 
-def compute_score(prep: Prepared, cfg: Config) -> np.ndarray:
-    """Change score against the provided reference, minimised over any extra references."""
+def compute_score_detailed(prep: Prepared, cfg: Config) -> tuple[np.ndarray, list[np.ndarray]]:
+    """(combined score, [score against the provided reference, then each extra reference])."""
     query = prep.query_matched if cfg.colour_match_score else prep.query
-    score = change_score(query, prep.warped_ref, prep.compare, cfg, prep.parallax if cfg.use_parallax else None)
+    first = change_score(query, prep.warped_ref, prep.compare, cfg, prep.parallax if cfg.use_parallax else None)
+    per_ref, score = [first], first
     for extra in prep.extra_refs:
         other = change_score(query, extra.warped, extra.compare, cfg, extra.parallax if cfg.use_parallax else None)
+        per_ref.append(other)
         score = np.where(extra.compare, np.minimum(score, other), score)
-    return score
+    return score, per_ref
+
+
+def compute_score(prep: Prepared, cfg: Config) -> np.ndarray:
+    """Change score against the provided reference, minimised over any extra references."""
+    return compute_score_detailed(prep, cfg)[0]
 
 
 def decide(prep: Prepared, cfg: Config, score: np.ndarray | None = None) -> Prediction:

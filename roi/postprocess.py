@@ -16,11 +16,38 @@ from roi.validity import dilate, erode
 
 
 @dataclass(frozen=True)
+class Candidate:
+    """One blob after thresholding and morphology, with the result of every check."""
+    label: int
+    bbox: tuple[int, int, int, int]     # x, y, w, h
+    area: int
+    compact: bool
+    board_diff: float
+    ring_contrast: float
+    kept: bool
+    reason: str                         # "kept" or the first check that failed
+
+    @property
+    def weight(self) -> float:
+        """Contribution to the image score: area x ring contrast (0 if not kept)."""
+        return self.area * self.ring_contrast if self.kept else 0.0
+
+
+@dataclass(frozen=True)
+class BlobAnalysis:
+    raw: np.ndarray                     # score >= threshold, inside the valid area
+    cleaned: np.ndarray                 # after closing and opening
+    labels: np.ndarray                  # connected components of `cleaned`
+    candidates: tuple[Candidate, ...]
+
+
+@dataclass(frozen=True)
 class Decision:
     mask: np.ndarray
     has_change: bool
     score: float            # image score: max or sum of kept blobs' area x ring contrast
     components: int
+    analysis: BlobAnalysis | None = None
 
 
 def _morph(mask: np.ndarray, op: int, radius: int) -> np.ndarray:
@@ -76,27 +103,38 @@ def _board_diff(board_q: np.ndarray, board_r: np.ndarray, comp: np.ndarray,
     return abs(float(board_q[y:y + h, x:x + w][core].mean()) - float(board_r[y:y + h, x:x + w][core].mean()))
 
 
-def binarize(score: np.ndarray, valid: np.ndarray, board_q: np.ndarray, board_r: np.ndarray,
-             cfg: Config) -> Decision:
+def analyse_blobs(score: np.ndarray, valid: np.ndarray, board_q: np.ndarray, board_r: np.ndarray,
+                  cfg: Config) -> BlobAnalysis:
+    """Threshold, clean up and test every candidate blob (all checks are evaluated for every blob)."""
     raw = (score >= cfg.score_thresh) & valid
     cleaned = _morph(_morph(raw, cv2.MORPH_CLOSE, cfg.close_px), cv2.MORPH_OPEN, cfg.open_px)
-
     n, labels, stats, _ = cv2.connectedComponentsWithStats(cleaned.astype(np.uint8), connectivity=8)
-    kept_ids, best, total = [], 0.0, 0.0
+    candidates = []
     for i in range(1, n):
         area = int(stats[i, cv2.CC_STAT_AREA])
         x, y, w, h = (int(v) for v in stats[i, :4])
         comp = labels[y:y + h, x:x + w] == i
-        if not _is_compact(comp, area, cfg) or _board_diff(board_q, board_r, comp, (x, y, w, h), cfg.board_core_erode_px) < cfg.min_board_diff:
-            continue
+        compact = _is_compact(comp, area, cfg)
+        board = _board_diff(board_q, board_r, comp, (x, y, w, h), cfg.board_core_erode_px)
         contrast = _ring_contrast(score, valid, labels, i, (x, y, w, h), cfg)
-        if contrast < cfg.min_ring_contrast:
-            continue
-        kept_ids.append(i)
-        best = max(best, area * contrast)
-        total += area * contrast
+        if not compact:
+            reason = "not compact"
+        elif board < cfg.min_board_diff:
+            reason = "same material in both images"
+        elif contrast < cfg.min_ring_contrast:
+            reason = "does not stand out"
+        else:
+            reason = "kept"
+        candidates.append(Candidate(i, (x, y, w, h), area, compact, board, contrast, reason == "kept", reason))
+    return BlobAnalysis(raw, cleaned, labels, tuple(candidates))
 
-    final = dilate(np.isin(labels, kept_ids), cfg.final_dilate_px) & valid
-    image_score = total if cfg.has_change_rule == "sum" else best
+
+def binarize(score: np.ndarray, valid: np.ndarray, board_q: np.ndarray, board_r: np.ndarray,
+             cfg: Config) -> Decision:
+    analysis = analyse_blobs(score, valid, board_q, board_r, cfg)
+    kept = [cand for cand in analysis.candidates if cand.kept]
+    weights = [cand.weight for cand in kept]
+    final = dilate(np.isin(analysis.labels, [cand.label for cand in kept]), cfg.final_dilate_px) & valid
+    image_score = sum(weights) if cfg.has_change_rule == "sum" else max(weights, default=0.0)
     return Decision(mask=final, has_change=image_score >= cfg.has_change_min_score,
-                    score=image_score, components=len(kept_ids))
+                    score=image_score, components=len(kept), analysis=analysis)
