@@ -8,12 +8,16 @@ retrieved from a pool and aligned too; a pixel's change score is then the minimu
 references, i.e. a patch counts as changed only if no reference explains it.
 """
 import functools
+import logging
+import os
 from dataclasses import dataclass, replace
 
 import numpy as np
 
 from roi import align as al
 from roi import refpool
+
+log = logging.getLogger(__name__)
 from roi.config import Config
 from roi.diff import change_score
 from roi.parallax import ParallaxModel, estimate_parallax
@@ -57,6 +61,7 @@ class Prediction:
     score_map: np.ndarray
     parallax: ParallaxModel | None
     inliers: int
+    extra_refs: tuple[str, ...] = ()    # names of retrieved pool references used
 
 
 def prepare_pair(ref: np.ndarray, query: np.ndarray, cfg: Config) -> Prepared:
@@ -84,6 +89,11 @@ def prepare_pair(ref: np.ndarray, query: np.ndarray, cfg: Config) -> Prepared:
     )
 
 
+@functools.lru_cache(maxsize=1)
+def _warn_missing_pool(path: str) -> None:
+    log.warning("reference pool %s not found; using only the provided reference (see README)", path)
+
+
 @functools.lru_cache(maxsize=4)
 def _excluded_names(path: str) -> frozenset[str]:
     if not path:
@@ -96,6 +106,9 @@ def prepare_extra_refs(query: np.ndarray, query_content: np.ndarray, h_ref_to_qu
                        compare: np.ndarray, cfg: Config) -> tuple[ExtraRef, ...]:
     """Retrieve the pool photos most similar to the query and align each one to it."""
     if cfg.ref_pool_k <= 0 or not cfg.ref_pool_index:
+        return ()
+    if not os.path.exists(cfg.ref_pool_index):
+        _warn_missing_pool(cfg.ref_pool_index)
         return ()
     pool = refpool.load_pool(cfg.ref_pool_index)
     thumb, mask = refpool.query_thumbnail(query, h_ref_to_query, compare)
@@ -159,6 +172,7 @@ def decide(prep: Prepared, cfg: Config, score: np.ndarray | None = None) -> Pred
         score_map=score,
         parallax=prep.parallax,
         inliers=prep.inliers,
+        extra_refs=tuple(e.name for e in prep.extra_refs),
     )
 
 

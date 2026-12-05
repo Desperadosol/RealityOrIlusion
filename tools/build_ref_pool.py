@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from roi.refpool import build_pool, save_pool  # noqa: E402
+from roi.refpool import build_pool, save_pool
 
 
 def read_names(path: str) -> set[str]:

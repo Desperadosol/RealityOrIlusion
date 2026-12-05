@@ -46,14 +46,16 @@ def predict_entry(entry: dict, args: argparse.Namespace, cfg: Config, gt_by_id: 
                            note)
         cv2.imwrite(str(out_dir / "debug.jpg"), panel, [cv2.IMWRITE_JPEG_QUALITY, 85])
 
-    log.info("%s  inliers=%d  parallax=%s  has_change=%s  score=%.0f", pair_id, pred.inliers,
-             describe_parallax(pred.parallax, query.shape), pred.has_change, pred.score)
+    log.info("%s  inliers=%d  parallax=%s  extra_refs=%s  has_change=%s  score=%.0f", pair_id, pred.inliers,
+             describe_parallax(pred.parallax, query.shape), ",".join(pred.extra_refs) or "-", pred.has_change,
+             pred.score)
     return {
         "id": pair_id,
         "change_mask": f"{pair_id}/change_mask.png",
         "valid_mask": f"{pair_id}/valid_mask.png",
         "has_change": pred.has_change,
         "score": round(pred.score, 2),
+        "extra_refs": list(pred.extra_refs),
     }
 
 

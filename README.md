@@ -5,7 +5,8 @@ For each reference/query pair of PCB photos (MPI-PCB dataset, modified by the or
 (`has_change`). Changes that only look real must be ignored: viewpoint/homography, lighting, glare and
 synthetic grey occluders.
 
-Classical computer vision on the CPU only (OpenCV + NumPy). No training, about 5–7 s per pair.
+Classical computer vision on the CPU only (OpenCV + NumPy). No training. About 15–25 s per pair, because each query
+is also compared with 3 similar unmodified photos retrieved from a pool (see "Extra references").
 
 ## Quick start
 
@@ -25,7 +26,12 @@ uv venv && uv pip install -r requirements.txt
 # score against the labels
 .venv/bin/python evaluate.py --data REalityOrIlusion --pred predictions
 
-# tests (94% coverage of roi/)
+# extra-reference pool (strongly recommended; without it the pipeline falls back to one reference)
+python3 -I tools/fetch.py --cache data_cache/mpi_pcb --sample 300 --sample-pattern "original_aligned/train/good/*" --seed 2028
+.venv/bin/python -I tools/build_ref_pool.py --cache data_cache/mpi_pcb --out data_cache/ref_pool.npz \
+    --exclude-pool tools/pools/test_good.txt --exclude-pool tools/pools/val_good.txt --exclude-pool tools/pools/corrupt.txt
+
+# tests
 .venv/bin/pytest --cov=roi
 ```
 
@@ -60,7 +66,17 @@ pixel difference is useless. The pipeline (`roi/pipeline.py`):
      therefore can't extrapolate to shifts nobody measured.
    - If there are fewer than 20 consistent matches (or fewer than 40% of the total), the pair falls back
      to a ±16 px square search. Today that's 4 of 16 pairs.
-5. **Change score** (`diff.py`), at half resolution:
+5. **Extra references** (`refpool.py`). MPI-PCB's unmodified photos show the board under many viewpoints
+   and lightings, so a shadow or tall-part view that one reference can't explain is often normal in another
+   photo.
+   - The query is warped into the dataset's common frame and turned into an equalised thumbnail, which is
+     insensitive to colour, contrast and gamma changes.
+   - The 3 most similar photos are retrieved from a pool of 279 unmodified `train/good` photos. The pool
+     excludes every validation/test photo and near-duplicates (similarity > 0.9).
+   - Each retrieved photo is aligned to the query like the provided reference.
+   - A pixel's change score is the **minimum over all references**: a patch counts as changed only if no
+     unmodified photo explains it, and no unmodified photo contains a real modification.
+6. **Change score** (`diff.py`), at half resolution:
    - match sharpness (blur the sharper image), remove lighting gradients (L / local mean,
      a/b minus local mean);
    - joint patch dissimilarity `(1 − ZNCC)/2 + w_L·|ΔL̄| + w_c·|Δab̄|`. ZNCC covers texture and is invariant
@@ -73,7 +89,7 @@ pixel difference is useless. The pipeline (`roi/pipeline.py`):
      band (`direction_combine="max"`). The older rule ("min", both directions must fail) breaks with long
      ranges: the bare board around an added chip always finds bare board nearby, so the change cancels
      out. `tests/test_diff.py` demonstrates this.
-6. **Blobs** (`postprocess.py`): threshold (1.0) → close → **open with r=15 px**, which erases thin strips
+7. **Blobs** (`postprocess.py`): threshold (0.8) → close → **open with r=15 px**, which erases thin strips
    along component edges. Each remaining component must then:
    - be **compact** (aspect ≤ 2.5, fill ≥ 0.5, 2k–30k px²);
    - be an **isolated anomaly**: its mean score is at least 0.45 above a ring around it;
@@ -83,7 +99,7 @@ pixel difference is useless. The pipeline (`roi/pipeline.py`):
 
    All sizes are scaled by the query's view scale (from the homography) when it differs from 1 by more
    than 5%, so zoomed-out views keep their chips.
-7. `has_change` = the strongest kept blob (area × ring contrast) is at least 3000.
+8. `has_change` = the strongest kept blob (area × ring contrast) is at least 2000.
 
 All thresholds live in `roi/config.py`. `tune.py` compares variants and grid-searches thresholds on one
 or more labelled sets (development plus validation), scoring pairs in parallel. It refuses to run on the
@@ -100,20 +116,28 @@ metric yet, so pixel F1/IoU plus `has_change` accuracy is our guess at it. There
 
 | current pipeline | development (16) | validation (48) | **test (32)** |
 |---|---|---|---|
-| `has_change` accuracy | 0.875 | 0.854 | **0.750** |
-| `has_change` precision / recall | 0.83 / 1.00 | 0.87 / 0.90 | 0.75 / 0.90 |
-| pixel micro F1 | 0.332 | 0.355 | **0.355** |
-| pixel macro F1 (changed pairs) | 0.386 | 0.423 | **0.414** |
+| `has_change` accuracy | 0.938 | 0.938 | **0.906** (29/32) |
+| `has_change` precision / recall | 1.00 / 0.90 | 0.97 / 0.93 | 0.95 / 0.90 |
+| pixel micro F1 / IoU | 0.660 / 0.492 | 0.609 / 0.437 | **0.637 / 0.468** |
+| pixel macro F1 / IoU (changed pairs) | 0.612 / 0.485 | 0.601 / — | **0.590 / 0.461** |
 
-Validation and test agree closely at pixel level, so these numbers reflect what to expect on similar
-unseen pictures. Development F1 is a little lower than when thresholds were fitted to those 16 pairs
-alone (0.375), because they are now chosen over 64 pairs.
+All three sets agree, so these numbers reflect what to expect on similar unseen pictures. On the
+development set, a few no-change pairs may have their source photo in the reference pool (their sources
+are unknown), so validation and test are the trustworthy measures. There, every source photo is
+excluded from the pool by filename, and a per-pair leak check confirmed it.
+
+**Compared with the dataset paper** (de Oliveira et al., 2023: IoU 0.677, segmentation F 0.811 with deep
+autoencoders trained on 1,518 photos): those numbers are on 6 crop regions that each contain a
+modification, on registered photos without synthetic perturbations, with the **best threshold chosen on
+the test set itself**. Ours are full images, including no-change pairs, with synthetic warps, colour casts,
+blur and occluders, and thresholds fixed beforehand on validation. The paper's PaDiM baseline scored
+IoU 0.507 under its protocol.
 
 How the score evolved on the development set: naive pixel difference gave F1 0.03 → ZNCC with shift
 search 0.03 → plus appearance terms 0.15 → plus ring contrast 0.29 → plus board-substance check 0.34 →
 plus parallax-constrained search 0.375.
 
-The second round of improvements was chosen on development plus validation (64 pairs, thresholds
+Rounds 2 and 3 were chosen on development plus validation (64 pairs, thresholds
 re-tuned for each variant):
 
 | step | pixel F1 (micro / macro) | `has_change` |
@@ -123,6 +147,8 @@ re-tuned for each variant):
 | + robust alignment (retry, plausibility check) | 0.356 / 0.372 | 0.812 |
 | + scale-aware blob sizes | 0.359 / 0.396 | 0.828 |
 | + reference white balance, widened board range | 0.349 / 0.413 | 0.844 |
+| **+ 3 extra references from the unmodified-photo pool (round 3)** | **0.621 / 0.604** | **0.938** |
+| (+ 6 extra references instead) | 0.596 / 0.581 | 0.938 |
 
 Effect of the parallax search (round 1, development set, thresholds re-tuned per variant):
 
@@ -166,37 +192,36 @@ python3 -I tools/fetch.py --cache data_cache/mpi_pcb --sample 48 --sample-patter
 .venv/bin/python evaluate.py --data holdout --pred predictions_holdout
 ```
 
-The test set has been scored twice: once with the round-1 pipeline, which revealed design overfitting,
-and once with the final pipeline after round 2. Round 2 was developed only on development plus
-validation.
+The test set has been scored once after each round: round 1 (which revealed design overfitting), round 2
+and round 3. No round was tuned on it; rounds 2 and 3 were developed only on development plus validation.
 
-| test set (32 unseen pairs) | round 1 | **final** |
-|---|---|---|
-| `has_change` accuracy | 24/32 = 0.75 | **24/32 = 0.75** (95% CI ≈ 0.58–0.87) |
-| `has_change` precision / recall | 0.77 / 0.85 | 0.75 / 0.90 |
-| pixel micro F1 | 0.269 | **0.355** (+32%) |
-| pixel macro F1 (changed pairs) | 0.296 | **0.414** (+40%) |
-| valid-mask IoU | 0.966 | 0.968 |
+| test set (32 unseen pairs) | round 1 | round 2 | **round 3 (final)** |
+|---|---|---|---|
+| `has_change` accuracy | 0.750 | 0.750 | **0.906** (29/32; 95% CI ≈ 0.76–0.97) |
+| `has_change` precision / recall | 0.77 / 0.85 | 0.75 / 0.90 | 0.95 / 0.90 |
+| pixel micro F1 / IoU | 0.269 / 0.155 | 0.355 / 0.215 | **0.637 / 0.468** |
+| pixel macro F1 / IoU (changed pairs) | 0.296 / 0.215 | 0.414 / 0.295 | **0.590 / 0.461** |
+| valid-mask IoU | 0.966 | 0.968 | 0.968 |
 
 | test category (final) | n | `has_change` acc | micro F1 |
 |---|---|---|---|
-| physical_change | 8 | 1.00 | 0.42 |
-| apparent_change | 8 | 0.62 | n/a |
-| limited_visibility | 8 | 0.62 | 0.35 |
-| physical_and_apparent | 8 | 0.75 | 0.43 |
+| physical_change | 8 | 1.00 | 0.68 |
+| apparent_change | 8 | 0.88 | n/a |
+| limited_visibility | 8 | 0.88 | 0.54 |
+| physical_and_apparent | 8 | 0.88 | 0.65 |
 
-**Reading it:** round 2 made change localisation much better on unseen pictures (pixel F1 +32–40%,
-matching the validation gains), but not the yes/no answer. Three pairs were fixed (018, 025, 029) and
-three new false alarms appeared (019, 023, 031). Six of the eight remaining `has_change` errors are
-**false alarms on no-change pairs** with strong colour casts or blur, mostly blobs at shadows of tall
-parts. The others are 010 (the chips are found, F1 0.66, but the image score stays under the threshold)
-and 028 (the extreme zoomed-out view).
+**Reading it:** round 2 improved localisation but not the yes/no answer. Its remaining errors were false
+alarms from shadows and tall parts that a single reference can't explain. Round 3's extra references fix
+exactly that: false-positive pixels fall by about 84% on validation, which also lets a lower threshold
+find more of each real change. Retrieved references are logged per pair (`extra_refs` in
+`predictions.json`); the leak check found none from the validation or test sets.
 
 Caveats: the generator approximates the organizers' perturbations, so the real jury set may be easier
 or harder. Only two modification layouts exist in MPI-PCB, so the hold-out tests new photos and
 perturbations, not new kinds of change. The test pairs must not be used for tuning, or they stop
-measuring generalisation. A further round of changes should be checked on a freshly generated test set
-(only 7 unused modified photos remain, so some would be reused with new perturbations).
+measuring generalisation. It has now been looked at three times; a further round of changes should be
+checked on a freshly generated test set (only 7 unused modified photos remain, so some would be reused
+with new perturbations).
 
 Validation set (used for development decisions; shares no photo with the test set):
 
@@ -231,27 +256,28 @@ python3 -I tools/fetch.py --cache data_cache/mpi_pcb --sample 90 --sample-patter
 
 ## Known limitations
 
-- **False alarms on no-change pairs** dominate the remaining `has_change` errors. Typical causes are deep
-  shadows of tall parts (heatsink, capacitors, connectors) cast by the hard light in many MPI-PCB photos,
-  and strongly cast or blurred queries. Shadowed board looks like a dark component to every check.
-- **Self-occlusion of very tall parts:** one camera sees a capacitor's side, the other only its top, so
-  no shift explains it.
-- **References shot much closer to the board:** parallax of about 55 px, about the size of a DIP-8 chip,
-  lets a missing chip be "explained" by a neighbouring IC within the band.
-- **Extreme zoomed-out views** (scale about 0.65) are still missed, even with scale-aware sizes.
-- `has_change` uses the strongest blob, so changes made of several small blobs can stay under the
-  threshold even when they are localised correctly.
+- **The extra-reference pool comes from the same public dataset as the jury's pairs.** The hackathon rules
+  allow this (unmodified `train/good` photos only), but if a jury pair's own source photo happens to be in
+  the pool, that pair becomes easier. Validation and test exclude their sources, so their numbers aren't
+  affected.
+- **Speed:** about 15–25 s per pair (3 extra alignments and scoring passes). `ref_pool_k=0` gives the
+  single-reference pipeline at about 5–7 s per pair.
+- **Without the pool** (`data_cache/ref_pool.npz` missing), the pipeline warns and falls back to one
+  reference, with the round-2 accuracy.
+- Remaining errors include extreme zoomed-out views, self-occlusion of very tall parts, and changes that
+  are mostly hidden by an occluder.
 - The wire change is thin, so the strip-removing opening deliberately drops it.
-- The generated validation and test sets approximate the organizers' perturbations. The jury set may be
+- The generated validation and test sets approximate the organizers' perturbations; the jury set may be
   easier or harder.
 
 ## Layout
 
 ```
-roi/        config, io, align, photometric, parallax, validity, diff, postprocess, pipeline, metrics,
-            evaluation, debug
+roi/        config, io, align, photometric, refpool, parallax, validity, diff, postprocess, pipeline,
+            metrics, evaluation, debug
 predict.py  evaluate.py  tune.py
-tools/      remote_zip, fetch, identify_sources, make_holdout (validation/test generation), pools/
+tools/      remote_zip, fetch, identify_sources, make_holdout (validation/test generation),
+            build_ref_pool (extra-reference pool), pools/
 tests/      synthetic alignment/occlusion/shape tests, colour matching and white balance, epipole fitting
             and band geometry, square-vs-band search equivalence, generator consistency, metrics, I/O
 ```

@@ -41,9 +41,9 @@ class Config:
     white_balance_ref: bool = True      # white-balance the reference before colour checks
 
     # --- extra references retrieved from a pool of unmodified photos ---
-    ref_pool_index: str = ""            # .npz built by tools/build_ref_pool.py; "" = disabled
-    ref_pool_k: int = 0                 # number of extra references per query (0 = disabled)
-    ref_pool_max_similarity: float = 0.97  # skip near-duplicates of the query's own source photo
+    ref_pool_index: str = "data_cache/ref_pool.npz"  # built by tools/build_ref_pool.py; missing/"" = disabled
+    ref_pool_k: int = 3                 # number of extra references per query (0 = disabled)
+    ref_pool_max_similarity: float = 0.90  # skip near-duplicates of the query's own source photo
     ref_pool_exclude: str = ""          # file listing pool photos that must not be used
 
     # --- difference (ZNCC patch matching) ---
@@ -76,7 +76,7 @@ class Config:
     parallax_tile: int = 128                # diff_scale px, tile size for the constrained search
 
     # --- post-processing ---
-    score_thresh: float = 1.0
+    score_thresh: float = 0.8
     close_px: int = 5
     open_px: int = 15                   # erases strips thinner than ~2*open_px (parallax edges)
     min_component_area: int = 2000      # pixels at full resolution (2048x1408)
@@ -91,5 +91,5 @@ class Config:
     final_dilate_px: int = 8
     scale_aware_sizes: bool = True      # scale blob sizes by the query's view scale (zoomed views)
     scale_aware_min_change: float = 0.05  # ...only when the scale differs from 1 by more than this
-    has_change_min_score: float = 3000.0  # threshold on the image score (see has_change_rule)
+    has_change_min_score: float = 2000.0  # threshold on the image score (see has_change_rule)
     has_change_rule: str = "max"        # image score = "max" or "sum" of kept blobs' area x ring contrast

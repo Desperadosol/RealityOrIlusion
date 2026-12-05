@@ -38,7 +38,7 @@ def test_align_recovers_synthetic_homography(board):
     # Arrange
     h_true = _homography()
     query = cv2.warpPerspective(board, h_true, (W, H))
-    cfg = Config(match_max_side=640, ecc_max_side=640)
+    cfg = Config(match_max_side=640, ecc_max_side=640, ref_pool_k=0)
 
     # Act
     result = align(board, query, ~black_fill_mask(query, cfg), cfg)
@@ -102,7 +102,7 @@ def test_binarize_rejects_blob_with_same_appearance_in_both_images():
 
 def test_process_pair_output_contract(board):
     query = cv2.warpPerspective(board, _homography(), (W, H))
-    cfg = Config(match_max_side=640, ecc_max_side=640)
+    cfg = Config(match_max_side=640, ecc_max_side=640, ref_pool_k=0)
 
     pred = process_pair(board, query, cfg)
 
@@ -174,3 +174,24 @@ def test_sum_rule_counts_several_small_blobs():
 
     assert by_max.components == by_sum.components == 3
     assert not by_max.has_change and by_sum.has_change
+
+
+def test_extra_reference_lowers_score_only_where_it_can_explain(board):
+    # Arrange: a query with an 'added component' that the provided reference lacks
+    from roi.pipeline import ExtraRef, compute_score, prepare_pair
+    cfg = Config(match_max_side=640, ecc_max_side=640, ref_pool_k=0, use_parallax=False)
+    query = board.copy()
+    cv2.rectangle(query, (300, 200), (360, 250), (20, 20, 20), -1)
+    prep = prepare_pair(board, query, cfg)
+    explains = np.zeros(query.shape[:2], bool)
+    explains[:, : query.shape[1] // 2] = True        # extra reference covers only the left half
+    extra = ExtraRef("same.jpg", 1.0, query.copy(), explains & prep.compare, None)
+
+    # Act
+    alone = compute_score(prep, cfg)
+    combined = compute_score(replace(prep, extra_refs=(extra,)), cfg)
+
+    # Assert: left half explained (score drops to ~0), right half untouched
+    left, right = (slice(None), slice(0, 300)), (slice(None), slice(340, None))
+    assert combined[left].max() < 0.05 * max(alone[left].max(), 1e-6) + 0.05
+    assert np.array_equal(combined[right], alone[right])
