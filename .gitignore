@@ -1,0 +1,14 @@
+.venv/
+predictions/
+__pycache__/
+.pytest_cache/
+.coverage
+data_cache/
+holdout/
+predictions_holdout/
+validation/
+predictions_*/
+# organizer data (hackathon material, not redistributed)
+REalityOrIlusion/
+*.part
+.DS_Store
