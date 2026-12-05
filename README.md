@@ -1,5 +1,7 @@
 # Reality or Illusion: PCB change detection
 
+*Wersja polska: [README.pl.md](README.pl.md)*
+
 For each reference/query pair of PCB photos (MPI-PCB dataset, modified by the organizers), predict
 **where the board physically changed** (`change_mask`, in query coordinates) and **whether it changed**
 (`has_change`). Changes that only look real must be ignored: viewpoint/homography, lighting, glare and
@@ -19,6 +21,7 @@ The organizers' data isn't in this repository. Put their folder at `REalityOrIlu
 
 ```bash
 uv venv && uv pip install -r requirements.txt
+# without uv: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 # predict (writes predictions/<id>/{change_mask,valid_mask}.png and predictions/predictions.json)
 .venv/bin/python predict.py --data REalityOrIlusion --inputs REalityOrIlusion/inputs.json --out predictions
@@ -303,12 +306,15 @@ python3 -I tools/fetch.py --cache data_cache/mpi_pcb --sample 90 --sample-patter
 
 ```
 roi/        config, io, align, photometric, refpool, parallax, validity, diff, postprocess, pipeline,
-            metrics, evaluation, debug
+            metrics, evaluation, trace, debug
 predict.py  evaluate.py  tune.py
+demo/       live demo web app (app.py, static/, examples/)
+docs/       the full explanation PDF and the scripts that build it
 tools/      remote_zip, fetch, identify_sources, make_holdout (validation/test generation),
             build_ref_pool (extra-reference pool), pools/
 tests/      synthetic alignment/occlusion/shape tests, colour matching and white balance, epipole fitting
-            and band geometry, square-vs-band search equivalence, generator consistency, metrics, I/O
+            and band geometry, square-vs-band search equivalence, generator consistency, metrics, I/O,
+            demo trace and web app
 ```
 
 Data: MPI-PCB Dataset, de Oliveira, Nassu, Wehrmeister (2023), CC BY 4.0. See `REalityOrIlusion/SOURCE.txt`.
