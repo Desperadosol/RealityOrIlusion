@@ -8,6 +8,10 @@ synthetic grey occluders.
 Classical computer vision on the CPU only (OpenCV + NumPy). No training. About 15–25 s per pair, because each query
 is also compared with 3 similar unmodified photos retrieved from a pool (see "Extra references").
 
+**Full explanation:** [`docs/Reality_or_Illusion_explained.pdf`](docs/Reality_or_Illusion_explained.pdf), a 29-page
+walkthrough of the concept, every pipeline stage (with file and function references), the evaluation method and
+the results. Rebuild it with `docs/make_figures.py` and `docs/build_explainer.py` (needs `docs/requirements.txt`).
+
 ## Quick start
 
 The organizers' data isn't in this repository. Put their folder at `REalityOrIlusion/` (with `inputs.json`,
